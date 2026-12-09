@@ -2,6 +2,7 @@
   "name": "Smooth Startup",
   "description": "Staggers secondary GNOME Shell extensions after login settles to prevent startup FPS drops and CPU spikes without degrading visuals.",
   "uuid": "smooth-startup@local",
+  "url": "https://github.com/cr33p1ngp4ck3t/Gnome-Smooth-Startup",
   "shell-version": [
     "45",
     "46",
