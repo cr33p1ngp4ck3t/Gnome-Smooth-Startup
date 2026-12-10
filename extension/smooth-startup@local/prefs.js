@@ -9,6 +9,7 @@ import { ExtensionPreferences } from 'resource:///org/gnome/Shell/Extensions/js/
 import {
     CORE_VISUAL_PATTERNS,
     SELF_UUID,
+    SLOW_TIER_PATTERNS,
     TIMINGS_PATH,
     loadConfig,
     readJsonFile,
@@ -17,6 +18,7 @@ import {
 
 const SHELL_SCHEMA = 'org.gnome.shell';
 const ENABLED_KEY = 'enabled-extensions';
+const TIER_LABELS = ['Immediate', 'Fast Stagger', 'Slow Stagger'];
 
 function scanExtensionDir(dirPath, scope, byUuid) {
     const extRoot = Gio.File.new_for_path(dirPath);
@@ -69,6 +71,16 @@ function isCoreVisualExtension(uuid) {
     return CORE_VISUAL_PATTERNS.some(pattern => pattern.test(uuid));
 }
 
+function isSlowTierExtension(uuid) {
+    return SLOW_TIER_PATTERNS.some(pattern => pattern.test(uuid));
+}
+
+function entryToIndex(entry) {
+    if (!entry)
+        return 0;
+    return entry.tier === 'slow' ? 2 : 1;
+}
+
 export default class SmoothStartupPreferences extends ExtensionPreferences {
     fillPreferencesWindow(window) {
         const cfg = loadConfig({ createIfMissing: true });
@@ -80,13 +92,13 @@ export default class SmoothStartupPreferences extends ExtensionPreferences {
         });
 
         const timingGroup = new Adw.PreferencesGroup({
-            title: 'Startup Timing',
-            description: 'Delay and spacing used to stagger extensions after login settles.',
+            title: 'Startup Timing & Visuals',
+            description: 'Two-tier stagger timings and smooth fade-in animation for newly appeared UI.',
         });
 
         const initialDelayRow = Adw.SpinRow.new_with_range(0, 10000, 100);
         initialDelayRow.title = 'Initial Settle Delay (ms)';
-        initialDelayRow.subtitle = 'Wait time after shell startup completes before enabling deferred extensions';
+        initialDelayRow.subtitle = 'Wait time after shell startup completes before Fast Stagger begins';
         initialDelayRow.value = cfg.initial_delay_ms;
         initialDelayRow.connect('notify::value', () => {
             cfg.initial_delay_ms = Math.round(initialDelayRow.value);
@@ -94,15 +106,56 @@ export default class SmoothStartupPreferences extends ExtensionPreferences {
         });
         timingGroup.add(initialDelayRow);
 
-        const intervalRow = Adw.SpinRow.new_with_range(50, 5000, 50);
-        intervalRow.title = 'Stagger Interval (ms)';
-        intervalRow.subtitle = 'Spacing between each deferred extension activation';
-        intervalRow.value = cfg.stagger_interval_ms;
-        intervalRow.connect('notify::value', () => {
-            cfg.stagger_interval_ms = Math.round(intervalRow.value);
+        const fastIntervalRow = Adw.SpinRow.new_with_range(50, 5000, 50);
+        fastIntervalRow.title = 'Fast Stagger Interval (ms)';
+        fastIntervalRow.subtitle = 'Spacing between Fast-tier extensions (tiling, tray, utilities)';
+        fastIntervalRow.value = cfg.fast_interval_ms;
+        fastIntervalRow.connect('notify::value', () => {
+            cfg.fast_interval_ms = Math.round(fastIntervalRow.value);
             saveConfig(cfg);
         });
-        timingGroup.add(intervalRow);
+        timingGroup.add(fastIntervalRow);
+
+        const slowDelayRow = Adw.SpinRow.new_with_range(0, 10000, 100);
+        slowDelayRow.title = 'Slow Tier Pause (ms)';
+        slowDelayRow.subtitle = 'Extra pause after Fast Stagger finishes before loading Slow widgets';
+        slowDelayRow.value = cfg.slow_delay_ms;
+        slowDelayRow.connect('notify::value', () => {
+            cfg.slow_delay_ms = Math.round(slowDelayRow.value);
+            saveConfig(cfg);
+        });
+        timingGroup.add(slowDelayRow);
+
+        const slowIntervalRow = Adw.SpinRow.new_with_range(50, 5000, 50);
+        slowIntervalRow.title = 'Slow Stagger Interval (ms)';
+        slowIntervalRow.subtitle = 'Relaxed spacing between Slow-tier widgets and background monitors';
+        slowIntervalRow.value = cfg.slow_interval_ms;
+        slowIntervalRow.connect('notify::value', () => {
+            cfg.slow_interval_ms = Math.round(slowIntervalRow.value);
+            saveConfig(cfg);
+        });
+        timingGroup.add(slowIntervalRow);
+
+        const fadeRow = new Adw.SwitchRow({
+            title: 'Smooth Fade-In Animation',
+            subtitle: 'Gently fade in newly added panel icons and desktop widgets instead of popping in',
+            active: cfg.fade_in,
+        });
+        fadeRow.connect('notify::active', () => {
+            cfg.fade_in = fadeRow.active;
+            saveConfig(cfg);
+        });
+        timingGroup.add(fadeRow);
+
+        const fadeDurationRow = Adw.SpinRow.new_with_range(50, 1500, 20);
+        fadeDurationRow.title = 'Fade Duration (ms)';
+        fadeDurationRow.subtitle = 'Opacity transition duration when an extension UI element appears';
+        fadeDurationRow.value = cfg.fade_duration_ms;
+        fadeDurationRow.connect('notify::value', () => {
+            cfg.fade_duration_ms = Math.round(fadeDurationRow.value);
+            saveConfig(cfg);
+        });
+        timingGroup.add(fadeDurationRow);
 
         const unlockRow = new Adw.SwitchRow({
             title: 'Stagger on Screen Unlock',
@@ -119,7 +172,7 @@ export default class SmoothStartupPreferences extends ExtensionPreferences {
 
         const quickGroup = new Adw.PreferencesGroup({
             title: 'Quick Presets',
-            description: 'Automatically stage enabled non-core extensions or revert everything to immediate startup.',
+            description: 'Automatically assign Immediate / Fast / Slow tiers or revert everything to Immediate.',
         });
 
         const installed = discoverInstalledExtensions();
@@ -134,7 +187,7 @@ export default class SmoothStartupPreferences extends ExtensionPreferences {
         });
         const autoStageRow = new Adw.ActionRow({
             title: 'Auto-Stage Secondary Extensions',
-            subtitle: 'Defers enabled non-core extensions while keeping dock, panel, theme, and blur immediate',
+            subtitle: 'Keeps theme/dock/blur Immediate, assigns Fast to utilities, and Slow to widgets',
         });
         autoStageRow.add_suffix(autoStageBtn);
         autoStageRow.activatable_widget = autoStageBtn;
@@ -155,27 +208,31 @@ export default class SmoothStartupPreferences extends ExtensionPreferences {
         page.add(quickGroup);
 
         const stagingGroup = new Adw.PreferencesGroup({
-            title: 'Extension Staging',
-            description: 'Turn on to defer an extension after login. Core visual extensions are best left Immediate.',
+            title: 'Extension Tiers',
+            description: 'Choose Immediate (frame 0), Fast Stagger, or Slow Stagger for each extension.',
         });
+
+        const tierModel = Gtk.StringList.new(TIER_LABELS);
 
         for (const ext of installed) {
             const existing = deferredMap.get(ext.uuid);
-            const row = new Adw.SwitchRow({
+            const row = new Adw.ComboRow({
                 title: ext.name,
                 subtitle: this._formatExtensionSubtitle(ext, existing),
-                active: Boolean(existing),
+                model: tierModel,
+                selected: entryToIndex(existing),
             });
 
-            row.connect('notify::active', () => {
+            row.connect('notify::selected', () => {
                 if (bulkUpdating)
                     return;
                 const enabledSet = new Set(shellSettings.get_strv(ENABLED_KEY));
-                if (row.active) {
-                    const entry = { uuid: ext.uuid, paused: !enabledSet.has(ext.uuid) };
-                    deferredMap.set(ext.uuid, entry);
-                } else {
+                if (row.selected === 0) {
                     deferredMap.delete(ext.uuid);
+                } else {
+                    const tier = row.selected === 2 ? 'slow' : 'fast';
+                    const entry = { uuid: ext.uuid, tier, paused: !enabledSet.has(ext.uuid) };
+                    deferredMap.set(ext.uuid, entry);
                 }
                 cfg.deferred_extensions = Array.from(deferredMap.values());
                 cfg.reconciled = true;
@@ -202,13 +259,15 @@ export default class SmoothStartupPreferences extends ExtensionPreferences {
 
             for (const { ext, row } of rowMap.values()) {
                 const shouldStage = enabledSet.has(ext.uuid) && !isCoreVisualExtension(ext.uuid);
+                let entry;
                 if (shouldStage) {
-                    const entry = { uuid: ext.uuid, paused: false };
+                    const tier = isSlowTierExtension(ext.uuid) ? 'slow' : 'fast';
+                    entry = { uuid: ext.uuid, tier, paused: false };
                     deferredMap.set(ext.uuid, entry);
                     stagedCount++;
                 }
-                row.active = shouldStage;
-                row.subtitle = this._formatExtensionSubtitle(ext, deferredMap.get(ext.uuid));
+                row.selected = entryToIndex(entry);
+                row.subtitle = this._formatExtensionSubtitle(ext, entry);
             }
 
             cfg.deferred_extensions = Array.from(deferredMap.values());
@@ -216,7 +275,7 @@ export default class SmoothStartupPreferences extends ExtensionPreferences {
             saveConfig(cfg);
             bulkUpdating = false;
             window.add_toast(new Adw.Toast({
-                title: `Staged ${stagedCount} secondary extension${stagedCount === 1 ? '' : 's'}`,
+                title: `Staged ${stagedCount} extension${stagedCount === 1 ? '' : 's'} across Fast & Slow tiers`,
             }));
         });
 
@@ -224,7 +283,7 @@ export default class SmoothStartupPreferences extends ExtensionPreferences {
             bulkUpdating = true;
             deferredMap.clear();
             for (const { ext, row } of rowMap.values()) {
-                row.active = false;
+                row.selected = 0;
                 row.subtitle = this._formatExtensionSubtitle(ext, undefined);
             }
             cfg.deferred_extensions = [];
@@ -257,9 +316,10 @@ export default class SmoothStartupPreferences extends ExtensionPreferences {
                     css_classes: ['dim-label', 'numeric'],
                     valign: Gtk.Align.CENTER,
                 });
+                const tierLabel = item.tier ? ` • ${item.tier}` : '';
                 const row = new Adw.ActionRow({
                     title: item.uuid,
-                    subtitle: item.ok ? 'Enabled cleanly' : 'Failed to enable',
+                    subtitle: `${item.ok ? 'Enabled cleanly' : 'Failed to enable'}${tierLabel}`,
                 });
                 row.add_suffix(statusLabel);
                 timingsGroup.add(row);
@@ -278,8 +338,9 @@ export default class SmoothStartupPreferences extends ExtensionPreferences {
     _formatExtensionSubtitle(ext, entry) {
         if (!entry)
             return `${ext.uuid} • ${ext.scope} • Immediate at login`;
+        const tierName = entry.tier === 'slow' ? 'Slow Stagger' : 'Fast Stagger';
         if (entry.paused)
-            return `${ext.uuid} • ${ext.scope} • Staggered (paused — disabled in Extension Manager)`;
-        return `${ext.uuid} • ${ext.scope} • Staggered after login`;
+            return `${ext.uuid} • ${ext.scope} • ${tierName} (paused — disabled in Extension Manager)`;
+        return `${ext.uuid} • ${ext.scope} • ${tierName}`;
     }
 }

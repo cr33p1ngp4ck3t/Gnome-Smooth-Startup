@@ -27,8 +27,12 @@ def default_config() -> dict:
     return {
         "reconciled": False,
         "initial_delay_ms": 1000,
-        "stagger_interval_ms": 350,
+        "fast_interval_ms": 300,
+        "slow_delay_ms": 1200,
+        "slow_interval_ms": 650,
         "stagger_on_unlock": False,
+        "fade_in": True,
+        "fade_duration_ms": 280,
         "deferred_extensions": [],
     }
 
@@ -89,8 +93,9 @@ def load_config(path: Path, *, create_if_missing: bool = True) -> dict:
         if not uuid or uuid == SELF_UUID or uuid in seen:
             continue
         seen.add(uuid)
+        tier = "slow" if (isinstance(item, dict) and item.get("tier") == "slow") else "fast"
         paused = bool(item.get("paused", False)) if isinstance(item, dict) else False
-        normalized.append({"uuid": uuid, "paused": paused})
+        normalized.append({"uuid": uuid, "tier": tier, "paused": paused})
     cfg["deferred_extensions"] = normalized
     return cfg
 

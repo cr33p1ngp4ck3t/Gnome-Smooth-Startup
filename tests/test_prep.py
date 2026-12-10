@@ -95,11 +95,14 @@ class TestSmoothStartupPrep(unittest.TestCase):
             self.assertTrue(p.exists())
             self.assertEqual(cfg["deferred_extensions"], [])
             cfg["reconciled"] = True
-            cfg["deferred_extensions"] = [{"uuid": "x@y", "paused": False}]
+            cfg["deferred_extensions"] = [{"uuid": "x@y", "tier": "slow", "paused": False}]
             prep.save_config(p, cfg)
             reloaded = prep.load_config(p)
             self.assertTrue(reloaded["reconciled"])
-            self.assertEqual(reloaded["deferred_extensions"], [{"uuid": "x@y", "paused": False}])
+            self.assertEqual(
+                reloaded["deferred_extensions"],
+                [{"uuid": "x@y", "tier": "slow", "paused": False}],
+            )
 
 
 if __name__ == "__main__":

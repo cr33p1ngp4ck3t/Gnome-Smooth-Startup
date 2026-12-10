@@ -38,11 +38,26 @@ export const CORE_VISUAL_PATTERNS = [
     /^smooth-auto-brightness@/,
 ];
 
+// Secondary widgets/monitors suggested for the slower tier after core & fast extensions settle.
+export const SLOW_TIER_PATTERNS = [
+    /widget/i,
+    /vitals/i,
+    /monitor/i,
+    /weather/i,
+    /clock/i,
+    /clipboard/i,
+    /conky/i,
+];
+
 export const DEFAULT_CONFIG = {
     reconciled: false,
     initial_delay_ms: 1000,
-    stagger_interval_ms: 350,
+    fast_interval_ms: 300,
+    slow_delay_ms: 1200,
+    slow_interval_ms: 650,
     stagger_on_unlock: false,
+    fade_in: true,
+    fade_duration_ms: 280,
     deferred_extensions: [],
 };
 
@@ -81,6 +96,10 @@ export function writeJsonFile(path, data) {
     }
 }
 
+export function normalizeTier(tier) {
+    return tier === 'slow' ? 'slow' : 'fast';
+}
+
 export function normalizeDeferredList(list) {
     if (!Array.isArray(list))
         return [];
@@ -93,6 +112,7 @@ export function normalizeDeferredList(list) {
         seen.add(uuid);
         out.push({
             uuid,
+            tier: normalizeTier(typeof item === 'object' ? item?.tier : 'fast'),
             paused: Boolean(typeof item === 'object' && item?.paused),
         });
     }
@@ -110,11 +130,17 @@ export function loadConfig({ createIfMissing = true } = {}) {
             writeJsonFile(CONFIG_PATH, fresh);
         return fresh;
     }
+    // Backwards-compatible fallback from older stagger_interval_ms configs.
+    const legacyInterval = raw.stagger_interval_ms;
     return {
         reconciled: Boolean(raw.reconciled),
         initial_delay_ms: Math.max(0, Number(raw.initial_delay_ms ?? DEFAULT_CONFIG.initial_delay_ms)),
-        stagger_interval_ms: Math.max(50, Number(raw.stagger_interval_ms ?? DEFAULT_CONFIG.stagger_interval_ms)),
+        fast_interval_ms: Math.max(50, Number(raw.fast_interval_ms ?? legacyInterval ?? DEFAULT_CONFIG.fast_interval_ms)),
+        slow_delay_ms: Math.max(0, Number(raw.slow_delay_ms ?? DEFAULT_CONFIG.slow_delay_ms)),
+        slow_interval_ms: Math.max(50, Number(raw.slow_interval_ms ?? DEFAULT_CONFIG.slow_interval_ms)),
         stagger_on_unlock: Boolean(raw.stagger_on_unlock ?? DEFAULT_CONFIG.stagger_on_unlock),
+        fade_in: Boolean(raw.fade_in ?? DEFAULT_CONFIG.fade_in),
+        fade_duration_ms: Math.max(50, Number(raw.fade_duration_ms ?? DEFAULT_CONFIG.fade_duration_ms)),
         deferred_extensions: normalizeDeferredList(raw.deferred_extensions),
     };
 }
@@ -123,8 +149,12 @@ export function saveConfig(cfg) {
     return writeJsonFile(CONFIG_PATH, {
         reconciled: Boolean(cfg.reconciled),
         initial_delay_ms: Math.max(0, Math.round(Number(cfg.initial_delay_ms))),
-        stagger_interval_ms: Math.max(50, Math.round(Number(cfg.stagger_interval_ms))),
+        fast_interval_ms: Math.max(50, Math.round(Number(cfg.fast_interval_ms))),
+        slow_delay_ms: Math.max(0, Math.round(Number(cfg.slow_delay_ms))),
+        slow_interval_ms: Math.max(50, Math.round(Number(cfg.slow_interval_ms))),
         stagger_on_unlock: Boolean(cfg.stagger_on_unlock),
+        fade_in: Boolean(cfg.fade_in),
+        fade_duration_ms: Math.max(50, Math.round(Number(cfg.fade_duration_ms))),
         deferred_extensions: normalizeDeferredList(cfg.deferred_extensions),
     });
 }
